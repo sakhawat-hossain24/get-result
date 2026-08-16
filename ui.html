@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Result Scraper — Solve the puzzle</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    font-family: system-ui, -apple-system, sans-serif;
+    background: #111318;
+    color: #e8eaf0;
+    margin: 0;
+    min-height: 100vh;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 24px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: #8a90a0; font-size: 13px; margin-bottom: 20px; }
+  .card {
+    background: #1a1d24;
+    border: 1px solid #2a2e38;
+    border-radius: 12px;
+    padding: 20px;
+    margin-bottom: 16px;
+  }
+  #status-badge {
+    display: inline-block;
+    padding: 4px 12px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 600;
+    background: #2a2e38;
+    margin-bottom: 12px;
+  }
+  .badge-waiting { background: #6b4b12; color: #ffd87a; }
+  .badge-done    { background: #124d2c; color: #7ce0a0; }
+  .badge-error   { background: #5e1515; color: #ff9b9b; }
+  #prompt { font-size: 18px; font-weight: 600; margin: 0 0 12px; }
+  #puzzle-img {
+    width: 100%;
+    max-height: 460px;
+    object-fit: contain;
+    border-radius: 8px;
+    background: #000;
+    cursor: crosshair;
+    user-select: none;
+  }
+  .hint { color: #8a90a0; font-size: 13px; margin-top: 8px; }
+  #options { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+  .opt {
+    min-width: 84px;
+    padding: 10px 16px;
+    border-radius: 8px;
+    border: 1px solid #3a3f4d;
+    background: #22262f;
+    color: #e8eaf0;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .opt:hover { border-color: #5a83ff; background: #262b38; }
+  .opt:disabled { opacity: 0.4; cursor: default; }
+  #msg { font-size: 14px; margin-top: 10px; }
+  #coords-label { font-size: 13px; color: #8a90a0; margin-top: 10px; }
+  #result-box { white-space: pre-wrap; font-family: ui-monospace, monospace; font-size: 13px; line-height: 1.5; }
+  #result-box.hidden, .hidden { display: none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Education Board Result Scraper</h1>
+  <p class="sub">The scraper hits the site's anti-bot puzzle. Solve it below and the automation continues automatically.</p>
+
+  <div class="card">
+    <span id="status-badge">Starting…</span>
+    <p id="prompt"></p>
+    <img id="puzzle-img" alt="puzzle" src="">
+    <p class="hint" id="hint"></p>
+    <div id="options"></div>
+    <p id="coords-label" class="hidden">Click location sent. Waiting for the scraper…</p>
+    <div id="msg"></div>
+  </div>
+
+  <div class="card" id="result-card" style="display:none">
+    <b>Result</b>
+    <pre id="result-box"></pre>
+  </div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const badge = $('#status-badge');
+const img = $('#puzzle-img');
+const promptEl = $('#prompt');
+const optionsEl = $('#options');
+const msgEl = $('#msg');
+const hintEl = $('#hint');
+const coordsLabel = $('#coords-label');
+
+let imgRect = null;
+let waiting = false;
+
+function setBadge(state) {
+  badge.className = '';
+  if (state === 'awaiting_solve') { badge.textContent = 'Solve the puzzle'; badge.classList.add('badge-waiting'); }
+  else if (state === 'solved' || state === 'done') { badge.textContent = 'Done'; badge.classList.add('badge-done'); }
+  else if (state === 'error') { badge.textContent = 'Error'; badge.classList.add('badge-error'); }
+  else { badge.textContent = 'Working…'; }
+}
+
+function buildOptions(buttons, prompt) {
+  optionsEl.innerHTML = '';
+  hintEl.textContent = '';
+  const mathMatch = prompt && prompt.match(/Select the (\w+ color)/i);
+  if (mathMatch) {
+    hintEl.textContent = 'Pick the ' + mathMatch[1] + ' color:';
+  } else if (buttons.length) {
+    hintEl.textContent = 'Click the correct answer below:';
+  } else {
+    hintEl.textContent = 'This puzzle is an image. Click directly on the puzzle image where the answer is.';
+  }
+
+  buttons.forEach(b => {
+    const btn = document.createElement('button');
+    btn.className = 'opt';
+    btn.textContent = b.label || b.text || b.value || ('Option ' + b.index);
+    btn.disabled = waiting;
+    btn.onclick = () => sendAnswer({ index: b.index, value: b.value });
+    optionsEl.appendChild(btn);
+  });
+}
+
+async function sendAnswer(payload) {
+  if (waiting) return;
+  waiting = true;
+  document.querySelectorAll('.opt').forEach(b => b.disabled = true);
+  msgEl.textContent = 'Answer sent…';
+  const res = await fetch('/answer', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  await res.json();
+}
+
+img.onload = () => { imgRect = img.getBoundingClientRect(); };
+img.onclick = (e) => {
+  if (waiting) return;
+  imgRect = img.getBoundingClientRect();
+  const x = e.clientX - imgRect.left;
+  const y = e.clientY - imgRect.top;
+  const scaleX = img.naturalWidth / imgRect.width;
+  const scaleY = img.naturalHeight / imgRect.height;
+  sendAnswer({ coords: [x * scaleX, y * scaleY] });
+};
+
+async function poll() {
+  try {
+    const r = await fetch('/state');
+    const s = await r.json();
+    setBadge(s.status);
+    if (s.prompt) promptEl.textContent = s.prompt;
+    if (s.screenshot && img.src !== s.screenshot) { img.src = s.screenshot; }
+    if (s.buttons && s.buttons.length) buildOptions(s.buttons, s.prompt);
+    if (s.message) msgEl.textContent = s.message;
+    if (s.status === 'done' && s.screenshot && img.src !== s.screenshot) { img.src = s.screenshot; }
+    if (s.status === 'error') { badge.classList.add('badge-error'); }
+  } catch (err) { /* server not up yet */ }
+  setTimeout(poll, 1500);
+}
+poll();
+</script>
+</body>
+</html>
